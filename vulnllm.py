@@ -19,14 +19,41 @@ DEFAULT_MODEL_PATH = os.environ.get("VULNLLM_MODEL_PATH", "/models/vulnllm.gguf"
 _llm = None
 _load_error: str | None = None
 
-PROMPT_TEMPLATE = """Analyze the following {language} code for security vulnerabilities.
-Answer with EXACTLY one word on the first line: VULNERABLE or SAFE.
-Then explain briefly in one sentence.
+PROMPT_TEMPLATE = """You are an expert application security analyst performing a defensive code review on code the reviewer owns or is authorized to audit.
+
+Analyze the following {language} code for security vulnerabilities.
+
+Rules:
+- Ground every conclusion in the actual code shown. Do not invent issues that are not in it.
+- If the code is safe, say SAFE. Do not invent vulnerabilities.
+- If the code is vulnerable, identify the vulnerability, the exact line, the CWE, how an attacker would exploit it, and the fix.
+
+Answer in EXACTLY this format:
+Line 1: VULNERABLE or SAFE
+Line 2 (if VULNERABLE): TYPE: <vulnerability name> | CWE: <cwe id> | LINE: <line number>
+Line 3 (if VULNERABLE): EXPLOIT: <one sentence on how an attacker exploits it>
+Line 4 (if VULNERABLE): FIX: <one sentence on how to fix it>
 
 Code:
 ```{language}
 {code}
 ```"""
+
+VULNERABLE_KEYS = ("vulnerability", "type:", "cwe:", "exploit:", "fix:", "injection", "unsafe", "untrusted")
+
+
+def _parse_answer(answer: str) -> str:
+    for raw in answer.splitlines()[:4]:
+        line = raw.strip().upper()
+        if "VULNERABLE" in line and "SAFE" not in line:
+            return "VULNERABLE"
+        if "SAFE" in line and "VULNERABLE" not in line:
+            return "SAFE"
+    lowered = answer.lower()
+    hit = sum(1 for k in VULNERABLE_KEYS if k in lowered)
+    if hit >= 2:
+        return "VULNERABLE"
+    return "UNCLEAR"
 
 
 def _get_llm():
@@ -70,17 +97,11 @@ def ai_scan(code: str, language: str = "python") -> dict[str, Any]:
                 "content": PROMPT_TEMPLATE.format(code=code, language=language),
             }
         ],
-        max_tokens=120,
+        max_tokens=150,
         temperature=0,
     )
     answer = (out["choices"][0]["message"]["content"] or "").strip()
-    first = answer.split()[0].strip(".:!*").upper() if answer else ""
-    if first.startswith("VULNERABLE") or first == "VULNERABLE":
-        verdict = "VULNERABLE"
-    elif first.startswith("SAFE"):
-        verdict = "SAFE"
-    else:
-        verdict = "UNCLEAR"
+    verdict = _parse_answer(answer)
     return {
         "available": True,
         "model": "VulnLLM-R-7B (GGUF)",
