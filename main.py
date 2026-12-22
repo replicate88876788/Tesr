@@ -10,6 +10,7 @@ from __future__ import annotations
 from mistralai import agents
 
 from osstools import run_bandit, run_pip_audit
+from vulnllm import ai_scan
 from vulnpatterns import category_names, scan_code
 
 INSTRUCTIONS = """أنت "حارس الثغرات": وكيل أمني دفاعي، جاد تمامًا، مباشر، لا يستسلم.
@@ -83,10 +84,23 @@ async def run_dependency_audit(requirements_text: str) -> dict:
     return run_pip_audit(requirements_text)
 
 
+@agents.tool
+async def ai_scan_code(file_path: str, code: str, language: str = "python") -> dict:
+    """يفحص الكود عبر VulnLLM-R-7B — نموذج AI مفتوح المصدر يعمل محليًا داخل الوكيل.
+
+    استخدمه كطبقة تحقق ثالثة على الملفات الحساسة والنتائج المشتبه بها من الأدوات
+    الأخرى. يعيد VULNERABLE أو SAFE مع تفسير سطر واحد. النتيجة استشارية:
+    قارنها بالأدوات الأخرى ولا تعتمد عليها وحدها.
+    """
+    result = ai_scan(code, language=language)
+    result["file"] = file_path
+    return result
+
+
 agent = agents.Agent(
     model="mistral-large-latest",
     name="security-guardian",
     instructions=INSTRUCTIONS,
-    tools=[scan_code_for_vulnerabilities, run_bandit_scan, run_dependency_audit],
+    tools=[scan_code_for_vulnerabilities, run_bandit_scan, run_dependency_audit, ai_scan_code],
     connectors=[agents.connector("github_app")],
 )
